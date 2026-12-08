@@ -1,0 +1,261 @@
+const SUPABASE_URL = "https://uembkiggfjusrijyvfcq.supabase.co";
+const SUPABASE_KEY = "sb_publishable_kI1fBelHEj9rAl-61VGIRw_xqZe2eD4";
+const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+let currentRole = localStorage.getItem('role') || '';
+let allJurnal = [];
+let canvas, ctx, isDrawing = false;
+let canvasGuru, ctxGuru, drawingGuru = false;
+let jurnalTerpilih = null;
+let logoBase64Temp = '';
+let fotoSayaTemp = '';
+let chartKehadiran = null;
+let chartKelas = null;
+let dataRekapBulan = [];
+
+async function login(){
+  const email = document.getElementById('email').value;
+  const password = document.getElementById('password').value;
+  const msg = document.getElementById('msg'); msg.innerText = 'Memproses...';
+  const { data, error } = await supabase.auth.signInWithPassword({email, password});
+  if(error){ msg.innerText = 'Gagal: ' + error.message; return; }
+  const { data: profile } = await supabase.from('profiles').select('*').eq('id', data.user.id).single();
+  if(!profile){ msg.innerText = 'Akun belum terdaftar di tabel profiles. Hubungi Admin.'; return; }
+  localStorage.setItem('role', profile.role); localStorage.setItem('nama', profile.nama); localStorage.setItem('user_id', profile.id);
+  window.location.href = 'dashboard.html';
+}
+async function logout(){ await supabase.auth.signOut(); localStorage.clear(); window.location.href = 'index.html'; }
+async function initDashboard(){
+  const { data: { user } } = await supabase.auth.getUser();
+  if(!user){ window.location.href='index.html'; return; }
+  const role = localStorage.getItem('role'); currentRole = role;
+  document.getElementById('sapaan').innerText = `Halo, ${localStorage.getItem('nama')} • Role: ${role.toUpperCase()}`;
+  if(role==='guru') document.getElementById('menuGuru').style.display='block';
+  if(role==='admin'){ document.getElementById('menuAdmin').style.display='block'; document.getElementById('menuSettingSekolah').style.display='block'; }
+  const tglEl = document.getElementById('tanggal'); if(tglEl) tglEl.valueAsDate = new Date();
+  await loadDropdown(); await loadJurnal(); await loadListGuru(); await loadTTD(); initCanvasGuru(); await loadProfilSekolah(); await loadProfilSaya(); await loadRekapBulanan();
+}
+function showTab(id){ document.querySelectorAll('.tab').forEach(e=>e.style.display='none'); document.getElementById(id).style.display='block'; }
+async function loadDropdown(){
+  const { data: kelas } = await supabase.from('kelas').select('*').order('nama_kelas');
+  const { data: mapel } = await supabase.from('mapel').select('*').order('nama_mapel');
+  if(kelas) document.getElementById('kelas').innerHTML = '<option value="">-- Pilih Kelas --</option>' + kelas.map(k=>`<option value="${k.id}">${k.nama_kelas}</option>`).join('');
+  if(mapel) document.getElementById('mapel').innerHTML = '<option value="">-- Pilih Mapel --</option>' + mapel.map(m=>`<option value="${m.id}">${m.nama_mapel}</option>`).join('');
+}
+async function tambahJurnal(){
+  const payload = { guru_id: localStorage.getItem('user_id'), tanggal: document.getElementById('tanggal').value, kelas_id: document.getElementById('kelas').value, mapel_id: document.getElementById('mapel').value, jam_ke: document.getElementById('jam').value, materi: document.getElementById('materi').value, kehadiran_hadir: parseInt(document.getElementById('hadir').value||0), kehadiran_sakit: parseInt(document.getElementById('sakit').value||0), kehadiran_izin: parseInt(document.getElementById('izin').value||0), kehadiran_alfa: parseInt(document.getElementById('alfa').value||0), catatan: document.getElementById('catatan').value, status: 'selesai' };
+  if(!payload.materi || !payload.kelas_id || !payload.mapel_id) return alert('Lengkapi Kelas, Mapel & Materi!');
+  const { data: inserted, error } = await supabase.from('jurnal').insert(payload).select().single();
+  if(error) alert(error.message); else { await buatKodeVerifikasi(inserted.id); alert('✅ Jurnal tersimpan!'); loadJurnal(); loadRekapBulanan(); }
+}
+async function loadJurnal(){
+  let query = supabase.from('jurnal').select('*, kelas(nama_kelas), mapel(nama_mapel), profiles(nama,foto_base64,nip)').order('tanggal',{ascending:false});
+  const filterTgl = document.getElementById('filterTanggal')?.value;
+  if(filterTgl) query = query.eq('tanggal', filterTgl);
+  if(currentRole==='guru') query = query.eq('guru_id', localStorage.getItem('user_id'));
+  const { data, error } = await query; if(error) return; allJurnal = data;
+  const today = new Date().toISOString().slice(0,10);
+  document.getElementById('statTotal').innerText = data.length;
+  document.getElementById('statHariIni').innerText = data.filter(j=>j.tanggal===today).length;
+  document.getElementById('statVerif').innerText = data.filter(j=>j.status==='diverifikasi').length;
+  document.getElementById('statDraft').innerText = data.filter(j=>j.status!=='diverifikasi').length;
+  document.getElementById('tabelJurnal').innerHTML = data.length ? data.map(j=>`
+    <tr>
+      <td>${j.tanggal}</td>
+      <td><div style="display:flex;align-items:center;gap:8px">${j.profiles?.foto_base64 ? `<img src="${j.profiles.foto_base64}" style="width:32px;height:32px;border-radius:50%;object-fit:cover">` : `<div style="width:32px;height:32px;border-radius:50%;background:#dbeafe;display:flex;align-items:center;justify-content:center">👤</div>`}<span>${j.profiles?.nama||'-'}</span></div></td>
+      <td>${j.kelas?.nama_kelas||'-'}</td><td>${j.mapel?.nama_mapel||'-'}</td><td>${j.jam_ke||''}</td><td>${j.materi}<br><small>${j.catatan||''}</small></td>
+      <td>${j.kehadiran_hadir}/${j.kehadiran_sakit}/${j.kehadiran_izin}/${j.kehadiran_alfa}</td>
+      <td><span class="badge ${j.status}">${j.status}</span></td>
+      <td><button onclick="lihatDetail('${j.id}')">👁 Detail + QR</button>${(currentRole==='tu'||currentRole==='admin') && j.status!=='diverifikasi' ? `<button onclick="verifikasi('${j.id}')">✔ Verifikasi</button>` : ''}${(currentRole==='admin'||currentRole==='guru') ? `<button class="btn-danger" onclick="hapusJurnal('${j.id}')">Hapus</button>` : ''}</td>
+    </tr>`).join('') : '<tr><td colspan="9">Belum ada jurnal</td></tr>';
+}
+async function verifikasi(id){ const { error } = await supabase.from('jurnal').update({status:'diverifikasi'}).eq('id',id); if(!error){ alert('Diverifikasi!'); loadJurnal(); loadRekapBulanan(); } }
+async function hapusJurnal(id){ if(!confirm('Hapus jurnal ini?')) return; await supabase.from('jurnal').delete().eq('id',id); loadJurnal(); loadRekapBulanan(); }
+async function tambahKelas(){ const nama = document.getElementById('newKelas').value; await supabase.from('kelas').insert({nama_kelas:nama}); alert('Kelas ditambah'); loadDropdown(); }
+async function tambahMapel(){ const nama = document.getElementById('newMapel').value; await supabase.from('mapel').insert({nama_mapel:nama}); alert('Mapel ditambah'); loadDropdown(); }
+async function tambahGuruManual(){ alert('Buat di Supabase > Authentication > Add User, lalu tambahkan ke tabel profiles dengan role=guru'); }
+async function loadListGuru(){ const { data } = await supabase.from('profiles').select('*').order('nama'); if(data) document.getElementById('listGuru').innerHTML = '<h4>Daftar User:</h4>' + data.map(u=>`<div class="user-row">${u.nama} - <b>${u.role}</b> - ${u.email||''}</div>`).join(''); }
+function exportExcel(){
+  if(!allJurnal.length) return alert('Tidak ada data');
+  const rows = allJurnal.map(j=>({ Tanggal: j.tanggal, Guru: j.profiles?.nama, Kelas: j.kelas?.nama_kelas, Mapel: j.mapel?.nama_mapel, Jam: j.jam_ke, Materi: j.materi, Hadir: j.kehadiran_hadir, Sakit: j.kehadiran_sakit, Izin: j.kehadiran_izin, Alfa: j.kehadiran_alfa, Catatan: j.catatan, Status: j.status, Kode: j.kode_verifikasi }));
+  const ws = XLSX.utils.json_to_sheet(rows); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Jurnal"); XLSX.writeFile(wb, `Rekap-Jurnal-${new Date().toISOString().slice(0,10)}.xlsx`);
+}
+async function loadTTD(){
+  const { data } = await supabase.from('tanda_tangan').select('*').order('created_at',{ascending:false}).limit(1).single();
+  if(data){ document.getElementById('printNamaKepsek').innerText = data.nama_kepsek; document.getElementById('printNipKepsek').innerText = data.nip_kepsek; document.getElementById('inputNamaKepsek').value = data.nama_kepsek; document.getElementById('inputNipKepsek').value = data.nip_kepsek; if(data.ttd_base64){ const img = document.getElementById('imgTTD'); img.src = data.ttd_base64; img.style.display='block'; document.getElementById('ttdKosong').style.display='none'; } }
+  document.getElementById('printTanggal').innerText = new Date().toLocaleDateString('id-ID',{day:'numeric',month:'long',year:'numeric'});
+  document.getElementById('printWaktu').innerText = new Date().toLocaleString('id-ID');
+}
+function bukaTTD(){
+  if(currentRole!=='admin' && currentRole!=='tu') return alert('Hanya Admin / TU yang bisa ubah TTD');
+  document.getElementById('modalTTD').style.display='flex';
+  canvas = document.getElementById('canvasTTD'); ctx = canvas.getContext('2d'); ctx.strokeStyle='#000'; ctx.lineWidth=2; ctx.lineCap='round';
+  canvas.onmousedown = e=>{isDrawing=true; ctx.beginPath(); ctx.moveTo(e.offsetX,e.offsetY)};
+  canvas.onmousemove = e=>{if(isDrawing){ctx.lineTo(e.offsetX,e.offsetY); ctx.stroke()}};
+  canvas.onmouseup = ()=>isDrawing=false;
+  canvas.ontouchstart = e=>{isDrawing=true; const r=canvas.getBoundingClientRect(); ctx.beginPath(); ctx.moveTo(e.touches[0].clientX-r.left, e.touches[0].clientY-r.top)};
+  canvas.ontouchmove = e=>{e.preventDefault(); if(isDrawing){const r=canvas.getBoundingClientRect(); ctx.lineTo(e.touches[0].clientX-r.left, e.touches[0].clientY-r.top); ctx.stroke()}};
+  canvas.ontouchend = ()=>isDrawing=false;
+}
+function clearTTD(){ ctx.clearRect(0,0,canvas.width,canvas.height); }
+function tutupTTD(){ document.getElementById('modalTTD').style.display='none'; }
+async function simpanTTD(){
+  const base64 = canvas.toDataURL('image/png');
+  const { data: lama } = await supabase.from('tanda_tangan').select('id').order('created_at',{ascending:false}).limit(1).single();
+  if(lama) await supabase.from('tanda_tangan').update({ttd_base64:base64}).eq('id', lama.id);
+  alert('✅ TTD tersimpan!'); tutupTTD(); loadTTD();
+}
+async function simpanNamaKepsek(){
+  const nama = document.getElementById('inputNamaKepsek').value; const nip = document.getElementById('inputNipKepsek').value;
+  const { data: lama } = await supabase.from('tanda_tangan').select('id').order('created_at',{ascending:false}).limit(1).single();
+  if(lama) await supabase.from('tanda_tangan').update({nama_kepsek:nama, nip_kepsek:nip}).eq('id', lama.id);
+  else await supabase.from('tanda_tangan').insert({nama_kepsek:nama, nip_kepsek:nip});
+  alert('Nama Kepsek tersimpan!'); loadTTD();
+}
+function printRekap(){
+  const filter = document.getElementById('filterTanggal')?.value;
+  document.getElementById('printPeriode').innerText = filter ? 'Periode: ' + filter : 'Periode: Semua Jurnal';
+  document.getElementById('printTabel').innerHTML = allJurnal.map((j,i)=>`<tr><td>${i+1}</td><td>${j.tanggal}</td><td>${j.profiles?.nama||'-'}</td><td>${j.kelas?.nama_kelas||'-'}</td><td>${j.mapel?.nama_mapel||'-'}</td><td>${j.materi}</td><td>${j.kehadiran_hadir}</td><td>${j.status}</td></tr>`).join('');
+  window.print();
+}
+function initCanvasGuru(){
+  canvasGuru = document.getElementById('canvasTTDGuru'); if(!canvasGuru) return;
+  ctxGuru = canvasGuru.getContext('2d'); ctxGuru.strokeStyle='#000'; ctxGuru.lineWidth=2; ctxGuru.lineCap='round';
+  canvasGuru.onmousedown = e=>{drawingGuru=true; ctxGuru.beginPath(); ctxGuru.moveTo(e.offsetX,e.offsetY)};
+  canvasGuru.onmousemove = e=>{if(drawingGuru){ctxGuru.lineTo(e.offsetX,e.offsetY); ctxGuru.stroke()}};
+  canvasGuru.onmouseup = ()=>drawingGuru=false;
+  canvasGuru.ontouchstart = e=>{drawingGuru=true; const r=canvasGuru.getBoundingClientRect(); ctxGuru.beginPath(); ctxGuru.moveTo(e.touches[0].clientX-r.left, e.touches[0].clientY-r.top)};
+  canvasGuru.ontouchmove = e=>{e.preventDefault(); if(drawingGuru){const r=canvasGuru.getBoundingClientRect(); ctxGuru.lineTo(e.touches[0].clientX-r.left, e.touches[0].clientY-r.top); ctxGuru.stroke()}};
+  canvasGuru.ontouchend = ()=>drawingGuru=false;
+  loadTTDGuruSaya();
+}
+function clearTTDGuru(){ ctxGuru.clearRect(0,0,canvasGuru.width,canvasGuru.height); }
+async function simpanTTDGuru(){
+  const base64 = canvasGuru.toDataURL('image/png'); const guru_id = localStorage.getItem('user_id');
+  const { data } = await supabase.from('ttd_guru').select('id').eq('guru_id', guru_id).single();
+  if(data) await supabase.from('ttd_guru').update({ttd_base64:base64}).eq('id', data.id);
+  else await supabase.from('ttd_guru').insert({guru_id, ttd_base64:base64});
+  alert('✅ TTD Guru tersimpan!'); loadTTDGuruSaya();
+}
+async function loadTTDGuruSaya(){
+  const { data } = await supabase.from('ttd_guru').select('*').eq('guru_id', localStorage.getItem('user_id')).single();
+  if(data) document.getElementById('previewTTDGuru').innerHTML = `<p class="muted">TTD tersimpan:</p><img src="${data.ttd_base64}" style="width:200px;border:1px solid #eee;border-radius:8px">`;
+}
+async function buatKodeVerifikasi(jurnalId){
+  const kode = 'JRNL-' + Math.random().toString(36).substring(2,8).toUpperCase();
+  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=https://username-kamu.github.io/jurnal-mengajar/verifikasi.html?kode=${kode}`;
+  await supabase.from('jurnal').update({kode_verifikasi:kode, qr_url:qrUrl}).eq('id', jurnalId);
+}
+async function lihatDetail(id){
+  const j = allJurnal.find(x=>x.id===id); jurnalTerpilih = j;
+  const { data: ttdG } = await supabase.from('ttd_guru').select('*').eq('guru_id', j.guru_id).single();
+  const { data: ttdK } = await supabase.from('tanda_tangan').select('*').order('created_at',{ascending:false}).limit(1).single();
+  document.getElementById('detailIsi').innerHTML = `<table style="width:100%"><tr><td><b>Tanggal</b></td><td>${j.tanggal}</td></tr><tr><td><b>Guru</b></td><td>${j.profiles?.nama}</td></tr><tr><td><b>Kelas / Mapel</b></td><td>${j.kelas?.nama_kelas} / ${j.mapel?.nama_mapel}</td></tr><tr><td><b>Jam</b></td><td>${j.jam_ke}</td></tr><tr><td><b>Materi</b></td><td>${j.materi}</td></tr><tr><td><b>Kehadiran</b></td><td>Hadir: ${j.kehadiran_hadir}, Sakit: ${j.kehadiran_sakit}, Izin: ${j.kehadiran_izin}, Alfa: ${j.kehadiran_alfa}</td></tr><tr><td><b>Status</b></td><td><span class="badge ${j.status}">${j.status}</span></td></tr></table>`;
+  document.getElementById('detailNamaGuru').innerText = j.profiles?.nama || '';
+  document.getElementById('detailTTDGuru').src = ttdG?.ttd_base64 || '';
+  document.getElementById('detailNamaKepsek').innerText = ttdK?.nama_kepsek || '';
+  document.getElementById('detailTTDKepsek').src = ttdK?.ttd_base64 || '';
+  document.getElementById('detailKode').innerText = j.kode_verifikasi || 'Belum ada kode';
+  const qrLink = j.kode_verifikasi ? `https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=VERIFIKASI:${j.kode_verifikasi} - ${j.profiles?.nama} - ${j.tanggal} - ${j.materi}` : '';
+  document.getElementById('qrBox').innerHTML = qrLink ? `<img src="${qrLink}">` : '<p>Belum ada QR</p>';
+  document.getElementById('modalDetail').style.display='flex';
+}
+function printSatuJurnal(){ window.print(); }
+function toggleSetting(){ const el = document.getElementById('settingForm'); el.style.display = el.style.display === 'none' ? 'block' : 'none'; }
+function previewLogoFile(event){
+  const file = event.target.files[0]; if(!file) return;
+  if(file.size > 1024*1024) return alert('Logo maks 1MB!');
+  const reader = new FileReader(); reader.onload = e => { logoBase64Temp = e.target.result; const img = document.getElementById('previewLogo'); img.src = logoBase64Temp; img.style.display='block'; document.getElementById('noLogo').style.display='none'; }; reader.readAsDataURL(file);
+}
+async function loadProfilSekolah(){
+  const { data } = await supabase.from('profil_sekolah').select('*').eq('id', 1).single(); if(!data) return;
+  document.getElementById('headerNamaSekolah').innerText = data.nama_sekolah;
+  document.getElementById('headerAlamatSekolah').innerText = `${data.alamat} • ${data.telp} • NPSN: ${data.npsn}`;
+  if(data.logo_base64){ const h = document.getElementById('headerLogo'); h.src = data.logo_base64; h.style.display='block'; const p = document.getElementById('previewLogo'); p.src = data.logo_base64; p.style.display='block'; document.getElementById('noLogo').style.display='none'; const pl = document.getElementById('printLogo'); if(pl){ pl.src = data.logo_base64; pl.style.display='block'; } }
+  document.getElementById('setNamaSekolah').value = data.nama_sekolah; document.getElementById('setAlamat').value = data.alamat; document.getElementById('setTelp').value = data.telp; document.getElementById('setNpsn').value = data.npsn; logoBase64Temp = data.logo_base64 || '';
+  const pn = document.getElementById('printNamaSekolah2'); if(pn) pn.innerText = data.nama_sekolah;
+  const pa = document.getElementById('printAlamat2'); if(pa) pa.innerText = data.alamat;
+  const pt = document.getElementById('printTelp2'); if(pt) pt.innerText = data.telp;
+  const ps = document.getElementById('printNpsn2'); if(ps) ps.innerText = data.npsn;
+  const { data: kep } = await supabase.from('tanda_tangan').select('*').order('created_at',{ascending:false}).limit(1).single();
+  if(kep) document.getElementById('setNamaKepsek2').value = kep.nama_kepsek;
+}
+async function simpanProfilSekolah(){
+  const payload = { nama_sekolah: document.getElementById('setNamaSekolah').value, alamat: document.getElementById('setAlamat').value, telp: document.getElementById('setTelp').value, npsn: document.getElementById('setNpsn').value, logo_base64: logoBase64Temp, updated_at: new Date().toISOString() };
+  if(!payload.nama_sekolah) return alert('Nama sekolah wajib diisi!');
+  const { error } = await supabase.from('profil_sekolah').upsert({id:1, ...payload});
+  if(error) return alert(error.message);
+  const namaKep = document.getElementById('setNamaKepsek2').value;
+  if(namaKep){ const { data: lama } = await supabase.from('tanda_tangan').select('id').order('created_at',{ascending:false}).limit(1).single(); if(lama) await supabase.from('tanda_tangan').update({nama_kepsek:namaKep}).eq('id', lama.id); }
+  alert('✅ Profil sekolah tersimpan!'); toggleSetting(); loadProfilSekolah(); loadTTD();
+}
+function bukaProfilSaya(){ document.getElementById('modalProfil').style.display='flex'; loadProfilSaya(); }
+function tutupProfilSaya(){ document.getElementById('modalProfil').style.display='none'; }
+function previewFotoSaya(event){
+  const file = event.target.files[0]; if(!file) return;
+  if(file.size > 1024*1024) return alert('Foto maks 1MB!');
+  const reader = new FileReader(); reader.onload = e => { fotoSayaTemp = e.target.result; const img = document.getElementById('previewFotoSaya'); img.src = fotoSayaTemp; img.style.display='block'; document.getElementById('previewFotoKosong').style.display='none'; }; reader.readAsDataURL(file);
+}
+async function loadProfilSaya(){
+  const userId = localStorage.getItem('user_id');
+  const { data } = await supabase.from('profiles').select('*').eq('id', userId).single(); if(!data) return;
+  document.getElementById('namaSaya').innerText = data.nama;
+  document.getElementById('roleSaya').innerText = `${data.role.toUpperCase()} • ${data.email || ''} • NIP: ${data.nip || '-'}`;
+  if(data.foto_base64){ const f = document.getElementById('fotoSaya'); f.src = data.foto_base64; f.style.display='block'; document.getElementById('fotoSayaKosong').style.display='none'; const p = document.getElementById('previewFotoSaya'); p.src = data.foto_base64; p.style.display='block'; document.getElementById('previewFotoKosong').style.display='none'; fotoSayaTemp = data.foto_base64; }
+  document.getElementById('editNamaSaya').value = data.nama || ''; document.getElementById('editNipSaya').value = data.nip || ''; document.getElementById('editHpSaya').value = data.no_hp || '';
+}
+async function simpanProfilSaya(){
+  const userId = localStorage.getItem('user_id');
+  const nama = document.getElementById('editNamaSaya').value; const nip = document.getElementById('editNipSaya').value; const hp = document.getElementById('editHpSaya').value;
+  if(!nama) return alert('Nama wajib diisi!');
+  const { error } = await supabase.from('profiles').update({ nama, nip, no_hp: hp, foto_base64: fotoSayaTemp }).eq('id', userId);
+  if(error) return alert(error.message);
+  localStorage.setItem('nama', nama); alert('✅ Profil tersimpan!'); tutupProfilSaya(); loadProfilSaya(); loadJurnal();
+}
+async function gantiPassword(){
+  const p1 = document.getElementById('passBaru').value; const p2 = document.getElementById('passBaru2').value;
+  if(!p1 || p1.length < 6) return alert('Password minimal 6 karakter!');
+  if(p1 !== p2) return alert('Password tidak sama!');
+  if(!confirm('Yakin ganti password? Kamu akan logout setelah ini.')) return;
+  const { error } = await supabase.auth.updateUser({ password: p1 });
+  if(error) return alert('Gagal: ' + error.message);
+  alert('✅ Password berhasil diganti! Silakan login ulang.');
+  await supabase.auth.signOut(); localStorage.clear(); window.location.href = 'index.html';
+}
+async function loadRekapBulanan(){
+  const bulanInput = document.getElementById('filterBulan');
+  if(!bulanInput.value){ const now = new Date(); bulanInput.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`; }
+  const bulan = bulanInput.value;
+  const kelasFilter = document.getElementById('filterKelasGrafik')?.value;
+  let query = supabase.from('jurnal').select('*, kelas(nama_kelas), mapel(nama_mapel), profiles(nama,foto_base64)').gte('tanggal', bulan+'-01').lt('tanggal', bulan+'-32').order('tanggal');
+  if(kelasFilter) query = query.eq('kelas_id', kelasFilter);
+  if(currentRole==='guru') query = query.eq('guru_id', localStorage.getItem('user_id'));
+  const { data } = await query; dataRekapBulan = data || [];
+  const hadir = data.reduce((s,j)=>s+(j.kehadiran_hadir||0),0);
+  const sakit = data.reduce((s,j)=>s+(j.kehadiran_sakit||0),0);
+  const izin = data.reduce((s,j)=>s+(j.kehadiran_izin||0),0);
+  const alfa = data.reduce((s,j)=>s+(j.kehadiran_alfa||0),0);
+  const total = hadir+sakit+izin+alfa; const persen = total ? Math.round(hadir/total*100) : 0;
+  document.getElementById('rekapJurnal').innerText = data.length;
+  document.getElementById('rekapHadir').innerText = hadir;
+  document.getElementById('rekapSakit').innerText = sakit;
+  document.getElementById('rekapIzin').innerText = izin;
+  document.getElementById('rekapAlfa').innerText = alfa;
+  document.getElementById('rekapPersen').innerText = persen + '%';
+  if(chartKehadiran) chartKehadiran.destroy();
+  chartKehadiran = new Chart(document.getElementById('chartKehadiran'), { type: 'doughnut', data: { labels: ['Hadir','Sakit','Izin','Alfa'], datasets: [{ data: [hadir,sakit,izin,alfa], backgroundColor: ['#16a34a','#eab308','#3b82f6','#ef4444'] }] }, options: { responsive: true, plugins: { legend: { position: 'bottom' } } } });
+  const perKelas = {};
+  data.forEach(j=>{ const nama = j.kelas?.nama_kelas || 'Tanpa Kelas'; if(!perKelas[nama]) perKelas[nama] = { jurnal:0, hadir:0, sakit:0, izin:0, alfa:0 }; perKelas[nama].jurnal++; perKelas[nama].hadir += j.kehadiran_hadir||0; perKelas[nama].sakit += j.kehadiran_sakit||0; perKelas[nama].izin += j.kehadiran_izin||0; perKelas[nama].alfa += j.kehadiran_alfa||0; });
+  if(chartKelas) chartKelas.destroy();
+  chartKelas = new Chart(document.getElementById('chartKelas'), { type: 'bar', data: { labels: Object.keys(perKelas), datasets: [ { label: 'Hadir', data: Object.values(perKelas).map(v=>v.hadir), backgroundColor: '#16a34a' }, { label: 'Sakit', data: Object.values(perKelas).map(v=>v.sakit), backgroundColor: '#eab308' }, { label: 'Izin', data: Object.values(perKelas).map(v=>v.izin), backgroundColor: '#3b82f6' }, { label: 'Alfa', data: Object.values(perKelas).map(v=>v.alfa), backgroundColor: '#ef4444' } ] }, options: { responsive: true, scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } } } });
+  const perGuru = {};
+  data.forEach(j=>{ const nama = j.profiles?.nama || 'Unknown'; if(!perGuru[nama]) perGuru[nama] = { jurnal:0, hadir:0, sakit:0, izin:0, alfa:0, foto: j.profiles?.foto_base64 }; perGuru[nama].jurnal++; perGuru[nama].hadir += j.kehadiran_hadir||0; perGuru[nama].sakit += j.kehadiran_sakit||0; perGuru[nama].izin += j.kehadiran_izin||0; perGuru[nama].alfa += j.kehadiran_alfa||0; });
+  document.getElementById('tabelRekapGuru').innerHTML = Object.entries(perGuru).map(([nama,v])=>{ const tot = v.hadir+v.sakit+v.izin+v.alfa; const pct = tot ? Math.round(v.hadir/tot*100) : 0; const badge = pct >= 90 ? '🟢 Sangat Baik' : pct >= 80 ? '🟡 Baik' : '🔴 Perlu Perhatian'; return `<tr><td><div style="display:flex;align-items:center;gap:8px">${v.foto ? `<img src="${v.foto}" style="width:30px;height:30px;border-radius:50%;object-fit:cover">` : '👤'} ${nama}</div></td><td>${v.jurnal}</td><td>${v.hadir}</td><td>${v.sakit}</td><td>${v.izin}</td><td>${v.alfa}</td><td><b>${pct}%</b></td><td>${badge}</td></tr>`; }).join('') || '<tr><td colspan="8">Belum ada data bulan ini</td></tr>';
+  document.getElementById('tabelRekapKelas').innerHTML = Object.entries(perKelas).map(([nama,v])=>{ const tot = v.hadir+v.sakit+v.izin+v.alfa; const pct = tot ? Math.round(v.hadir/tot*100) : 0; return `<tr><td><b>${nama}</b></td><td>${v.jurnal}</td><td>${v.hadir}</td><td>${v.sakit}</td><td>${v.izin}</td><td>${v.alfa}</td><td><b>${pct}%</b></td></tr>`; }).join('') || '<tr><td colspan="7">Belum ada data</td></tr>';
+  const { data: kelasList } = await supabase.from('kelas').select('*').order('nama_kelas');
+  if(kelasList){ const sel = document.getElementById('filterKelasGrafik'); const current = sel.value; sel.innerHTML = '<option value="">Semua Kelas</option>' + kelasList.map(k=>`<option value="${k.id}" ${current===k.id?'selected':''}>${k.nama_kelas}</option>`).join(''); }
+}
+function exportRekapBulanan(){
+  if(!dataRekapBulan.length) return alert('Tidak ada data bulan ini');
+  const rows = dataRekapBulan.map(j=>({ Tanggal: j.tanggal, Guru: j.profiles?.nama, Kelas: j.kelas?.nama_kelas, Mapel: j.mapel?.nama_mapel, Materi: j.materi, Hadir: j.kehadiran_hadir, Sakit: j.kehadiran_sakit, Izin: j.kehadiran_izin, Alfa: j.kehadiran_alfa, Status: j.status, Kode: j.kode_verifikasi }));
+  const ws = XLSX.utils.json_to_sheet(rows); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Rekap Bulanan"); const bulan = document.getElementById('filterBulan').value; XLSX.writeFile(wb, `Rekap-Bulanan-${bulan}.xlsx`);
+}

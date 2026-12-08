@@ -1,0 +1,97 @@
+-- ==========================================
+-- JURNAL MENGAJAR - SETUP DARI NOL + USER JADI
+-- Paste sekali, langsung bisa login
+-- ==========================================
+create extension if not exists "pgcrypto";
+
+-- 1. BUAT TABEL
+create table if not exists profiles (
+  id uuid references auth.users on delete cascade primary key,
+  nama text not null, email text,
+  role text check (role in ('admin','guru','tu')) not null,
+  nip text, no_hp text, foto_base64 text,
+  created_at timestamp default now()
+);
+create table if not exists kelas (id uuid default gen_random_uuid() primary key, nama_kelas text not null);
+create table if not exists mapel (id uuid default gen_random_uuid() primary key, nama_mapel text not null);
+create table if not exists jurnal (
+  id uuid default gen_random_uuid() primary key,
+  guru_id uuid references profiles(id),
+  tanggal date not null default CURRENT_DATE,
+  kelas_id uuid references kelas(id),
+  mapel_id uuid references mapel(id),
+  jam_ke text, materi text not null,
+  kehadiran_hadir int default 0, kehadiran_sakit int default 0,
+  kehadiran_izin int default 0, kehadiran_alfa int default 0,
+  catatan text, status text default 'selesai',
+  kode_verifikasi text, qr_url text,
+  created_at timestamp default now()
+);
+create table if not exists tanda_tangan (
+  id uuid default gen_random_uuid() primary key,
+  nama_kepsek text not null, nip_kepsek text,
+  jabatan text default 'Kepala Sekolah',
+  ttd_base64 text, created_at timestamp default now()
+);
+create table if not exists ttd_guru (
+  id uuid default gen_random_uuid() primary key,
+  guru_id uuid references profiles(id) unique,
+  ttd_base64 text, updated_at timestamp default now()
+);
+create table if not exists profil_sekolah (
+  id int primary key default 1,
+  nama_sekolah text default 'SD NEGERI 1 KLATEN',
+  alamat text default 'Jl. Pendidikan No. 1, Klaten, Jawa Tengah',
+  telp text default '(0272) 000000',
+  npsn text default '20300000',
+  logo_base64 text, updated_at timestamp default now()
+);
+
+alter table profiles disable row level security;
+alter table kelas disable row level security;
+alter table mapel disable row level security;
+alter table jurnal disable row level security;
+alter table tanda_tangan disable row level security;
+alter table ttd_guru disable row level security;
+alter table profil_sekolah disable row level security;
+
+-- 2. HAPUS USER LAMA KALAU ADA (biar tidak duplikat saat Run ulang)
+delete from auth.identities where user_id in ('11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222','33333333-3333-3333-3333-333333333333');
+delete from profiles where id in ('11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222','33333333-3333-3333-3333-333333333333');
+delete from auth.users where id in ('11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222','33333333-3333-3333-3333-333333333333');
+
+-- 3. BUAT 3 USER AUTH LANGSUNG DARI SQL (ini kuncinya!)
+-- Password di-encrypt otomatis pakai crypt
+insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data, is_super_admin, phone_confirmed_at, last_sign_in_at) values
+('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'admin@sekolah.id', crypt('admin123', gen_salt('bf')), now(), now(), now(), '{"provider":"email","providers":["email"]}', '{"nama":"Admin Sekolah"}', false, now(), now()),
+('22222222-2222-2222-2222-222222222222', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'guru@sekolah.id', crypt('guru123', gen_salt('bf')), now(), now(), now(), '{"provider":"email","providers":["email"]}', '{"nama":"Budi Santoso"}', false, now(), now()),
+('33333333-3333-3333-3333-333333333333', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'tu@sekolah.id', crypt('tu123', gen_salt('bf')), now(), now(), now(), '{"provider":"email","providers":["email"]}', '{"nama":"Siti Aminah"}', false, now(), now());
+
+-- 4. BUAT IDENTITASNYA (wajib, kalau tidak ada login akan gagal)
+insert into auth.identities (provider_id, user_id, identity_data, provider, last_sign_in_at, created_at, updated_at) values
+('11111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', '{"sub":"11111111-1111-1111-1111-111111111111","email":"admin@sekolah.id","email_verified":true}', 'email', now(), now(), now()),
+('22222222-2222-2222-2222-222222222222', '22222222-2222-2222-2222-222222222222', '{"sub":"22222222-2222-2222-2222-222222222222","email":"guru@sekolah.id","email_verified":true}', 'email', now(), now(), now()),
+('33333333-3333-3333-3333-333333333333', '33333333-3333-3333-3333-333333333333', '{"sub":"33333333-3333-3333-3333-333333333333","email":"tu@sekolah.id","email_verified":true}', 'email', now(), now(), now());
+
+-- 5. ISI PROFILES (ID HARUS SAMA PERSIS DENGAN DI ATAS)
+insert into profiles (id, nama, email, role, nip, no_hp) values
+('11111111-1111-1111-1111-111111111111', 'Admin Sekolah', 'admin@sekolah.id', 'admin', '19800101', '081234567890'),
+('22222222-2222-2222-2222-222222222222', 'Budi Santoso, S.Pd', 'guru@sekolah.id', 'guru', '19850202', '081234567891'),
+('33333333-3333-3333-3333-333333333333', 'Siti Aminah', 'tu@sekolah.id', 'tu', '19900303', '081234567892');
+
+-- 6. ISI DATA AWAL
+insert into kelas (nama_kelas) values ('1A'),('2A'),('3A'),('4A'),('5A'),('6A') on conflict do nothing;
+insert into mapel (nama_mapel) values ('IPAS'),('Matematika'),('Bahasa Indonesia'),('Pendidikan Pancasila'),('PJOK') on conflict do nothing;
+insert into tanda_tangan (nama_kepsek, nip_kepsek) values ('H. Suyatno, M.Pd', '19650101 199001 1 001') on conflict do nothing;
+insert into profil_sekolah (id, nama_sekolah, alamat, telp, npsn) values (1, 'SD NEGERI 1 KLATEN', 'Jl. Pendidikan No. 1, Klaten, Jawa Tengah', '(0272) 000000', '20300000') on conflict (id) do nothing;
+
+-- 7. CONTOH 1 JURNAL BIAR DASHBOARD TIDAK KOSONG
+-- Ambil 1 kelas & 1 mapel pertama
+do $$
+declare v_kelas uuid; v_mapel uuid;
+begin
+  select id into v_kelas from kelas limit 1;
+  select id into v_mapel from mapel limit 1;
+  insert into jurnal (guru_id, tanggal, kelas_id, mapel_id, jam_ke, materi, kehadiran_hadir, kehadiran_sakit, kehadiran_izin, kehadiran_alfa, catatan, status, kode_verifikasi)
+  values ('22222222-2222-2222-2222-222222222222', CURRENT_DATE, v_kelas, v_mapel, '1-2', 'Perubahan Wujud Benda - Contoh Jurnal Awal', 28, 1, 1, 0, 'Contoh jurnal otomatis dari SQL', 'diverifikasi', 'JRNL-CONTOH');
+end $$;

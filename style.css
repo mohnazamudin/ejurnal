@@ -1,0 +1,28 @@
+*{box-sizing:border-box} body{font-family:Inter,system-ui,sans-serif;background:#f1f5f9;margin:0;padding:0;color:#1e293b}
+header{background:#1e40af;color:white;padding:16px 24px;display:flex;justify-content:space-between;align-items:center}
+header h1{margin:0;font-size:22px}
+.card{background:white;margin:16px;padding:20px;border-radius:16px;box-shadow:0 2px 10px rgba(0,0,0,.06)}
+input,select,textarea{width:100%;padding:12px;margin:6px 0;border:1px solid #cbd5e1;border-radius:10px;font-size:14px}
+button{background:#2563eb;color:white;border:none;padding:10px 18px;border-radius:10px;cursor:pointer;font-weight:600}
+button:hover{opacity:.9} .btn-danger{background:#dc2626} .btn-green{background:#16a34a}
+.stats{display:flex;gap:12px;padding:16px;flex-wrap:wrap} .stat{background:white;flex:1;min-width:140px;padding:16px;border-radius:14px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.05)} .stat b{font-size:26px;display:block} .stat span{color:#64748b;font-size:13px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px} .grid4{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:10px}
+.grid-rekap{grid-template-columns:1fr 1fr}
+table{width:100%;border-collapse:collapse;font-size:13px} th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left} th{background:#f8fafc} .table-wrap{overflow-x:auto}
+.badge{padding:4px 10px;border-radius:20px;font-size:11px;text-transform:capitalize} .badge.selesai{background:#fef9c3} .badge.diverifikasi{background:#dcfce7} .badge.draft{background:#e2e8f0}
+.login-wrap{display:flex;justify-content:center;padding:40px 16px} .login-card{max-width:420px;width:100%;text-align:center} .logo{font-size:48px} .muted{color:#64748b;font-size:13px} .error{color:#dc2626} .demo{background:#f8fafc;padding:12px;border-radius:10px;font-size:12px;text-align:left;margin-top:12px} .flex-between{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px} .user-row{padding:8px;border-bottom:1px solid #eee;font-size:14px}
+.kop{text-align:center} .kop h2{margin:0} .kop p{margin:4px 0}
+.ttd-area{display:flex;justify-content:space-between;margin-top:40px} .ttd-box{text-align:center;min-width:250px}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:99}
+.modal-content{background:white;padding:24px;border-radius:16px;max-width:500px;width:92%;max-height:90vh;overflow:auto}
+#menuSettingSekolah input{margin:6px 0} #previewLogo, #headerLogo{border-radius:12px}
+@media(max-width:700px){.grid-rekap{grid-template-columns:1fr !important}}
+@media(max-width:600px){.grid2,.grid4{grid-template-columns:1fr} header{flex-direction:column;gap:10px}}
+@media print{
+  body *{visibility:hidden}
+  #printArea, #printArea *{visibility:visible}
+  #printArea{position:absolute;left:0;top:0;width:100%;padding:20px}
+  header, .stats, .card:not(#areaPrint), button{display:none !important}
+  #areaPrint{box-shadow:none;margin:0;padding:0}
+  #areaPrint .flex-between, #areaPrint > p{display:none}
+}

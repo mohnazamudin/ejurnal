@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard - Jurnal Mengajar</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body onload="initDashboard()">
+<header><div><h1>📚 Jurnal Mengajar</h1><span id="sapaan">Memuat...</span></div><button class="btn-danger" onclick="logout()">Keluar</button></header>
+
+<div class="card" style="display:flex;align-items:center;gap:14px;padding:14px 20px">
+  <img id="fotoSaya" src="" style="width:58px;height:58px;border-radius:50%;object-fit:cover;border:2px solid #2563eb;display:none">
+  <div id="fotoSayaKosong" style="width:58px;height:58px;border-radius:50%;background:#dbeafe;display:flex;align-items:center;justify-content:center;font-size:26px">👤</div>
+  <div style="flex:1"><b id="namaSaya">Memuat...</b><br><span id="roleSaya" style="font-size:12px;color:#64748b"></span></div>
+  <button onclick="bukaProfilSaya()">👤 Profil Saya</button>
+</div>
+
+<div id="menuSettingSekolah" class="card" style="display:none;border:2px solid #2563eb">
+  <div class="flex-between"><h3>🏫 Profil Sekolah <span style="font-size:12px;background:#dbeafe;padding:4px 8px;border-radius:20px">Hanya Admin</span></h3><button onclick="toggleSetting()">⚙️ Edit / Tutup</button></div>
+  <div id="settingForm" style="display:none;margin-top:12px">
+    <div style="display:flex;gap:16px;flex-wrap:wrap">
+      <div style="text-align:center">
+        <img id="previewLogo" src="" style="width:110px;height:110px;object-fit:contain;border:1px dashed #cbd5e1;border-radius:12px;display:none">
+        <div id="noLogo" style="width:110px;height:110px;border:1px dashed #cbd5e1;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:36px">🏫</div>
+        <input type="file" id="inputLogo" accept="image/*" onchange="previewLogoFile(event)" style="margin-top:8px">
+        <p class="muted" style="font-size:11px">Upload Logo Maks 1MB</p>
+      </div>
+      <div style="flex:1;min-width:260px">
+        <input id="setNamaSekolah" placeholder="Nama Sekolah">
+        <input id="setAlamat" placeholder="Alamat Sekolah">
+        <div class="grid2"><input id="setTelp" placeholder="Telp"><input id="setNpsn" placeholder="NPSN"></div>
+        <input id="setNamaKepsek2" placeholder="Nama Kepala Sekolah">
+        <button onclick="simpanProfilSekolah()" class="btn-green">💾 Simpan Profil Sekolah</button>
+      </div>
+    </div>
+  </div>
+  <div style="background:#f8fafc;padding:12px;border-radius:12px;margin-top:12px;text-align:center">
+    <div style="display:flex;align-items:center;justify-content:center;gap:12px">
+      <img id="headerLogo" src="" style="width:50px;height:50px;object-fit:contain;display:none">
+      <div><b id="headerNamaSekolah">Memuat...</b><br><span id="headerAlamatSekolah" style="font-size:12px;color:#64748b"></span></div>
+    </div>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="stat"><b id="statTotal">0</b><span>Total Jurnal</span></div>
+  <div class="stat"><b id="statHariIni">0</b><span>Hari Ini</span></div>
+  <div class="stat"><b id="statVerif">0</b><span>Sudah Diverifikasi</span></div>
+  <div class="stat"><b id="statDraft">0</b><span>Belum Diverifikasi</span></div>
+</div>
+
+<div class="card" id="menuRekap">
+  <div class="flex-between"><h3>📊 Rekap Bulanan & Grafik Kehadiran</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="month" id="filterBulan" onchange="loadRekapBulanan()" style="width:auto"><select id="filterKelasGrafik" onchange="loadRekapBulanan()" style="width:auto"><option value="">Semua Kelas</option></select><button onclick="exportRekapBulanan()" class="btn-green">⬇ Export Rekap Bulan Ini</button></div></div>
+  <div class="stats" style="padding:0;margin-top:12px">
+    <div class="stat"><b id="rekapJurnal">0</b><span>Jurnal Bulan Ini</span></div>
+    <div class="stat"><b id="rekapHadir">0</b><span>Total Hadir</span></div>
+    <div class="stat"><b id="rekapSakit">0</b><span>Total Sakit</span></div>
+    <div class="stat"><b id="rekapIzin">0</b><span>Total Izin</span></div>
+    <div class="stat"><b id="rekapAlfa">0</b><span>Total Alfa</span></div>
+    <div class="stat"><b id="rekapPersen">0%</b><span>% Kehadiran</span></div>
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px" class="grid-rekap">
+    <div style="background:#f8fafc;padding:14px;border-radius:12px"><h4 style="margin:0 0 10px">🥧 Kehadiran Bulan Ini</h4><canvas id="chartKehadiran" height="220"></canvas></div>
+    <div style="background:#f8fafc;padding:14px;border-radius:12px"><h4 style="margin:0 0 10px">📈 Jurnal per Kelas</h4><canvas id="chartKelas" height="220"></canvas></div>
+  </div>
+  <div style="margin-top:16px"><h4>📋 Tabel Rekap per Guru (Bulan Ini)</h4><div class="table-wrap"><table><thead><tr><th>Guru</th><th>Jml Jurnal</th><th>Hadir</th><th>Sakit</th><th>Izin</th><th>Alfa</th><th>% Hadir</th><th>Status</th></tr></thead><tbody id="tabelRekapGuru"><tr><td colspan="8">Memuat...</td></tr></tbody></table></div></div>
+  <div style="margin-top:16px"><h4>🏫 Tabel Rekap per Kelas</h4><div class="table-wrap"><table><thead><tr><th>Kelas</th><th>Jml Jurnal</th><th>Hadir</th><th>Sakit</th><th>Izin</th><th>Alfa</th><th>% Hadir</th></tr></thead><tbody id="tabelRekapKelas"><tr><td colspan="7">Memuat...</td></tr></tbody></table></div></div>
+</div>
+
+<div id="menuGuru" class="card" style="display:none">
+  <h3>✍️ Isi Jurnal Hari Ini</h3>
+  <div class="grid2"><input type="date" id="tanggal"><input id="jam" placeholder="Jam ke (ex: 1-2)"><select id="kelas"><option value="">-- Pilih Kelas --</option></select><select id="mapel"><option value="">-- Pilih Mapel --</option></select></div>
+  <textarea id="materi" rows="3" placeholder="Materi yang diajarkan..."></textarea>
+  <div class="grid4"><input id="hadir" type="number" placeholder="Hadir"><input id="sakit" type="number" placeholder="Sakit"><input id="izin" type="number" placeholder="Izin"><input id="alfa" type="number" placeholder="Alfa"></div>
+  <textarea id="catatan" rows="2" placeholder="Catatan / Kendala (opsional)"></textarea>
+  <button onclick="tambahJurnal()">💾 Simpan Jurnal</button>
+  <div style="margin-top:16px;border-top:1px dashed #cbd5e1;padding-top:12px">
+    <h4>✍️ Tanda Tangan Saya (Guru)</h4>
+    <canvas id="canvasTTDGuru" width="400" height="140" style="border:2px dashed #94a3b8;border-radius:10px;width:100%;touch-action:none"></canvas>
+    <div style="display:flex;gap:8px;margin-top:8px"><button onclick="clearTTDGuru()">🔄 Ulangi</button><button onclick="simpanTTDGuru()" class="btn-green">💾 Simpan TTD Saya</button></div>
+    <div id="previewTTDGuru" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<div id="menuAdmin" class="card" style="display:none">
+  <h3>⚙️ Kelola Data (Admin)</h3>
+  <div class="tabs"><button onclick="showTab('tabGuru')">+ Guru</button><button onclick="showTab('tabKelas')">+ Kelas</button><button onclick="showTab('tabMapel')">+ Mapel</button></div>
+  <div id="tabGuru" class="tab"><input id="newGuruNama" placeholder="Nama Guru"><input id="newGuruNip" placeholder="NIP"><button onclick="tambahGuruManual()">Simpan Guru</button><p class="muted">* Buat akun dulu di Supabase Auth, lalu isi di tabel profiles.</p></div>
+  <div id="tabKelas" class="tab" style="display:none"><input id="newKelas" placeholder="Nama Kelas ex: 5A"><button onclick="tambahKelas()">Simpan Kelas</button></div>
+  <div id="tabMapel" class="tab" style="display:none"><input id="newMapel" placeholder="Nama Mapel ex: IPAS"><button onclick="tambahMapel()">Simpan Mapel</button></div>
+  <div id="listGuru"></div>
+</div>
+
+<div class="card">
+  <div class="flex-between"><h3>📋 Daftar Jurnal</h3><div><input type="date" id="filterTanggal" onchange="loadJurnal()" style="width:auto"><button onclick="exportExcel()" class="btn-green">⬇ Export Excel</button><button onclick="loadJurnal()">🔄 Refresh</button></div></div>
+  <div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Guru</th><th>Kelas</th><th>Mapel</th><th>Jam</th><th>Materi</th><th>H/S/I/A</th><th>Status</th><th>Aksi</th></tr></thead><tbody id="tabelJurnal"><tr><td colspan="9">Memuat...</td></tr></tbody></table></div>
+</div>
+
+<div class="card" id="areaPrint">
+  <div class="flex-between"><h3>🖨️ Cetak Rekap & TTD Kepsek</h3><div><button onclick="bukaTTD()" class="btn-green">✍️ Buat / Ubah TTD Kepsek</button><button onclick="printRekap()">🖨️ Print / Simpan PDF</button></div></div>
+  <p class="muted">Pilih "Save as PDF" saat print.</p>
+  <div id="printArea">
+    <div class="kop" style="display:flex;align-items:center;justify-content:center;gap:16px">
+      <img id="printLogo" src="" style="width:70px;height:70px;object-fit:contain;display:none">
+      <div><h2 id="printNamaSekolah2">SD NEGERI 1 KLATEN</h2><p><span id="printAlamat2"></span> • Telp: <span id="printTelp2"></span> • NPSN: <span id="printNpsn2"></span></p></div>
+    </div><hr><h3 style="text-align:center">REKAP JURNAL MENGAJAR GURU</h3><p id="printPeriode" style="text-align:center">Periode: Semua</p>
+    <table><thead><tr><th>No</th><th>Tanggal</th><th>Guru</th><th>Kelas</th><th>Mapel</th><th>Materi</th><th>Hadir</th><th>Status</th></tr></thead><tbody id="printTabel"></tbody></table>
+    <div class="ttd-area"><div></div><div class="ttd-box"><p>Klaten, <span id="printTanggal"></span><br>Kepala Sekolah,</p><img id="imgTTD" style="width:180px;height:90px;object-fit:contain;display:none"><div id="ttdKosong" style="height:90px;display:flex;align-items:center;justify-content:center;color:#999">( Belum ada TTD )</div><p><b><u id="printNamaKepsek">-</u></b><br>NIP. <span id="printNipKepsek">-</span></p></div></div>
+    <p class="muted" style="text-align:center;margin-top:20px">Dicetak dari Aplikasi Jurnal Mengajar • <span id="printWaktu"></span></p>
+  </div>
+</div>
+
+<div id="modalTTD" class="modal" style="display:none">
+  <div class="modal-content"><h3>✍️ Tanda Tangan Kepala Sekolah</h3><canvas id="canvasTTD" width="400" height="180" style="border:2px dashed #94a3b8;border-radius:10px;width:100%;touch-action:none"></canvas><div style="display:flex;gap:8px;margin-top:10px"><button onclick="clearTTD()">🔄 Ulangi</button><button onclick="simpanTTD()" class="btn-green">💾 Simpan TTD</button><button onclick="tutupTTD()" class="btn-danger">Tutup</button></div><hr><input id="inputNamaKepsek" placeholder="Nama Kepala Sekolah"><input id="inputNipKepsek" placeholder="NIP Kepala Sekolah"><button onclick="simpanNamaKepsek()">Simpan Nama & NIP</button></div>
+</div>
+
+<div id="modalDetail" class="modal" style="display:none">
+  <div class="modal-content" style="max-width:600px"><h3>📄 Detail Jurnal</h3><div id="detailIsi"></div><div style="display:flex;justify-content:space-between;align-items:end;margin-top:20px"><div style="text-align:center"><p>Guru Pengampu,</p><img id="detailTTDGuru" style="width:160px;height:80px;object-fit:contain"><p><b id="detailNamaGuru"></b></p></div><div style="text-align:center"><div id="qrBox"></div><p style="font-size:11px;color:#64748b">Scan untuk Verifikasi<br><b id="detailKode"></b></p></div><div style="text-align:center"><p>Mengetahui,<br>Kepala Sekolah,</p><img id="detailTTDKepsek" style="width:160px;height:80px;object-fit:contain"><p><b id="detailNamaKepsek"></b></p></div></div><button onclick="document.getElementById('modalDetail').style.display='none'" style="margin-top:16px">Tutup</button><button onclick="printSatuJurnal()" class="btn-green">🖨️ Print Jurnal Ini</button></div>
+</div>
+
+<div id="modalProfil" class="modal" style="display:none">
+  <div class="modal-content" style="max-width:480px"><h3>👤 Profil Saya</h3><div style="text-align:center"><img id="previewFotoSaya" src="" style="width:110px;height:110px;border-radius:50%;object-fit:cover;border:3px solid #2563eb;display:none"><div id="previewFotoKosong" style="width:110px;height:110px;border-radius:50%;background:#e2e8f0;display:flex;align-items:center;justify-content:center;font-size:44px;margin:0 auto">👤</div><input type="file" id="inputFotoSaya" accept="image/*" onchange="previewFotoSaya(event)" style="margin-top:10px"><p class="muted" style="font-size:11px">Foto akan muncul di jurnal & rekap. Maks 1MB.</p></div><input id="editNamaSaya" placeholder="Nama Lengkap"><input id="editNipSaya" placeholder="NIP"><input id="editHpSaya" placeholder="No HP / WA"><button onclick="simpanProfilSaya()" class="btn-green">💾 Simpan Profil</button><hr><h4>🔒 Ganti Password</h4><input id="passBaru" type="password" placeholder="Password baru (min 6 karakter)"><input id="passBaru2" type="password" placeholder="Ulangi password baru"><button onclick="gantiPassword()">🔑 Ganti Password</button><p class="muted" style="font-size:11px">Setelah ganti password, kamu akan diminta login ulang.</p><button onclick="tutupProfilSaya()" class="btn-danger" style="margin-top:10px">Tutup</button></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
